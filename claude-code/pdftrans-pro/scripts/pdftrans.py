@@ -282,22 +282,25 @@ def fit(page, row, rect, size, origin, fonts):
                 if '\n' in text or width > rect.width + 0.5:
                     return None
                 writer.append((rect.x0 + (rect.width - width) * align, origin[1]), text, font=font, fontsize=candidate)
+                height = rect.height
             else:
                 lines = wrap_lines(text, font, candidate, rect.width, widths)
-                height = (font.ascender - font.descender + (len(lines) - 1) * lineheight) * candidate
+                steps = len(lines) - 1
+                font_height = font.ascender - font.descender
+                height = (font_height + steps * lineheight) * candidate
                 if height > rect.height + 0.01:
                     return None
                 for number, line in enumerate(lines):
                     x = rect.x0 + (rect.width - font.text_length(line, fontsize=candidate)) * align
                     y = rect.y0 + (font.ascender + number * lineheight) * candidate
                     writer.append((x, y), line, font=font, fontsize=candidate)
-            return writer
+            return writer, height
         except ValueError:
             return None
 
     writer = attempt(size)
     if writer is not None:
-        return writer, size
+        return (*writer, size)
     low, high = size * 0.55, size
     writer = attempt(low)
     if writer is None:
@@ -309,7 +312,58 @@ def fit(page, row, rect, size, origin, fonts):
             high = middle
         else:
             low, writer = middle, candidate
-    return writer, low
+    return (*writer, low)
+
+
+def paragraph_positions(page, extracted, ready):
+    """Preserve the source gap between neighboring translated body paragraphs."""
+    if page.rotation:
+        return {}
+    original = [pymupdf.Rect(block['rect']) for block in extracted]
+    body = {}
+    anchors = []
+    for index, row, rect, _, height in ready:
+        block = extracted[row['b']] if row['type'] == 'PARA' else None
+        if (block and row.get('style', 'body') == 'body' and not {'align', 'lineheight', 'size'} & row.keys()
+                and len(block['lines']) > 1
+                and all(second['spans'][0]['origin'][1] - first['spans'][0]['origin'][1] > block['size'] * 0.5
+                        for first, second in zip(block['lines'], block['lines'][1:]))
+                and not re.match(r'\s*(?:fig(?:ure)?\.?|tab(?:le)?\.?|[图表])\s*\d', block['text'], re.I)):
+            body[row['b']] = index, height
+        else:
+            anchors.append(rect)
+    if len(body) < 2:
+        return {}
+    anchors += [pymupdf.Rect(i['bbox']) for i in page.get_image_info()]
+    anchors += [pymupdf.Rect(d['rect']) + (-0.25, -0.25, 0.25, 0.25) for d in page.get_drawings()]
+    erased = [rect for _, _, rect, _, _ in ready]
+    # Links wholly inside a replacement are already removed by apply_redactions.
+    anchors += [link['from'] for link in page.get_links()
+                if not any(rect.contains(link['from']) for rect in erased)]
+    anchors += [a.rect for a in page.annots()]
+    occupied, moved = original.copy(), {}
+    for b in sorted(body, key=lambda b: (original[b].y0, original[b].x0)):
+        rect, (index, height) = original[b], body[b]
+        target = pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + height)
+        # Find the previous block in reading geometry, including untranslated anchors.
+        previous = [a for a, old in enumerate(original) if old.y0 < rect.y0 and
+                    min(old.x1, rect.x1) > max(old.x0, rect.x0)]
+        if previous:
+            a = max(previous, key=lambda a: original[a].y1)
+            old, size = original[a], extracted[b]['size']
+            gap = rect.y0 - old.y1
+            top = occupied[a].y1 + gap
+            if (a in body and gap >= 0 and top < rect.y0
+                    and abs(old.x0 - rect.x0) <= size and abs(old.x1 - rect.x1) <= size
+                    and abs(extracted[a]['size'] - size) <= 0.1 * size):
+                sweep = pymupdf.Rect(rect.x0, top, rect.x1, rect.y1)
+                added = pymupdf.Rect(rect.x0, top, rect.x1, rect.y0)
+                if (not any(added.intersects(anchor) for anchor in anchors)
+                        and not any(sweep.intersects(area) for j, area in enumerate(occupied) if j not in (a, b))):
+                    target += (0, top - rect.y0, 0, top - rect.y0)
+                    moved[index] = list(target)
+        occupied[b] = target
+    return moved
 
 
 def rebuild(source, output, doc, rows, overlay=False):
@@ -317,6 +371,7 @@ def rebuild(source, output, doc, rows, overlay=False):
     if output == Path(source).resolve() or (output.exists() and os.path.samefile(source, output)):
         raise ValueError('输出不能覆盖原 PDF')
     groups, issues, warnings, fonts, written = {}, [], [], {}, 0
+    moved = {}
     for index, row in enumerate(rows, 1):
         if not active(row):
             continue
@@ -336,10 +391,10 @@ def rebuild(source, output, doc, rows, overlay=False):
                 if rotated:
                     raise ValueError('区域包含旋转文字；请调整区域以保留图内标注')
                 if any((rect & old).get_area() > 0.25 * min(rect.get_area(), old.get_area())
-                       for old, _ in ready):
+                       for _, _, old, _, _ in ready):
                     raise ValueError('与另一条译文区域重复，请合并条目')
-                writer, actual_size = fit(page, row, rect, size, origin, fonts)
-                ready.append((rect, writer))
+                writer, height, actual_size = fit(page, row, rect, size, origin, fonts)
+                ready.append((index, row, rect, writer, height))
                 if actual_size < size * 0.9:
                     warnings.append({'entry': index, 'p': p, 'b': row.get('b'),
                                      'message': '字号缩小超过10%', 'size': round(actual_size, 2), 'original_size': round(size, 2)})
@@ -347,16 +402,19 @@ def rebuild(source, output, doc, rows, overlay=False):
                 issues.append({'entry': index, 'p': p, 'b': row.get('b'), 'message': str(exc)})
         if not ready:
             continue
+        positions = {} if overlay else paragraph_positions(page, extracted, ready)
+        moved.update(positions)
         if overlay:
-            for rect, _ in ready:
+            for _, _, rect, _, _ in ready:
                 page.draw_rect(rect, color=None, fill=(1, 1, 1))
         else:
-            for rect, _ in ready:
+            for _, _, rect, _, _ in ready:
                 page.add_redact_annot(rect, fill=False)
             page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
                                   graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
-        for _, writer in ready:
-            writer.write_text(page, color=(0, 0, 0))
+        for index, _, rect, writer, _ in ready:
+            matrix = pymupdf.Matrix(1, 0, 0, 1, 0, rect.y0 - positions[index][1]) if index in positions else None
+            writer.write_text(page, color=(0, 0, 0), matrix=matrix)
         written += len(ready)
     output.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(suffix='.pdf', dir=output.parent)
@@ -373,6 +431,8 @@ def rebuild(source, output, doc, rows, overlay=False):
             os.unlink(temporary)
     report = {'written': written, 'retained': len(rows) - written,
               'mode': 'overlay' if overlay else 'replace', 'issues': issues, 'warnings': warnings}
+    if moved:
+        report['translation_rects'] = moved
     Path(str(output) + '.report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     print('已写入 %d 条，保留原文 %d 条: %s' % (written, report['retained'], output))
     if issues:

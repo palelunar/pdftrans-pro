@@ -60,7 +60,7 @@ For old jobs, flatten the effective translations into one JSONL and select it wi
 - `--merge PAGE BLOCKS` combines selected fragments; `--cells PAGE BLOCK` proposes table cells. Explicit edits keep one plan backup.
 - `--preview 1,3-5` renders the supplied source or translated PDF to PNG.
 - CJK wrapping, punctuation attachment, and font subsetting run automatically. Reductions below 90% of the original font size are reported. No extra dependency is needed.
-- Use `style: "caption"` for centered captions or `align` for explicit alignment. Line spacing is not automatically stretched to fill a block.
+- Use `style: "caption"` for centered captions or `align` for explicit alignment. Adjacent translated body paragraphs in the same column can close up to their original gap. Figures, tables, and other layout anchors stay in place.
 
 ## Maintain
 

@@ -67,7 +67,7 @@ python scripts/verify.py paper.pdf paper_translated.pdf
 - `--merge 页 块范围`：合并同页碎片；`--cells 页 块`：为文字表格生成候选单元格。修改保留一份计划备份。
 - `--preview 1,3-5`：直接生成页面 PNG；输入应为要查看的原文或译本。
 - 自动中文断行、标点避头尾和字体子集化；缩字号超过10%会提示。无需额外依赖。
-- 图注可用 `style: "caption"`，其他对齐用 `align`。不自动拉大行距填满留白。
+- 图注可用 `style: "caption"`，其他对齐用 `align`。同栏相邻的正文译段按原文的段间距接排，图表等版式锚点保持原位。
 
 ## 维护
 

@@ -27,6 +27,9 @@ def main():
     args = parser.parse_args()
     path = plan_path(args.source, args.plan_file)
     rows = load_plan(path, args.source) if path.exists() else []
+    report_path = Path(args.output + '.report.json')
+    report = json.loads(report_path.read_text(encoding='utf-8')) if report_path.exists() else {}
+    positions = report.get('translation_rects', {})
     issues = []
     with pymupdf.open(args.source) as source, pymupdf.open(args.output) as output:
         if len(source) != len(output):
@@ -41,13 +44,14 @@ def main():
             if images(before) != images(after):
                 issues.append({'p': p, 'message': '图片对象内容或位置变化'})
             extracted, replaced = blocks(before), []
-            for row in rows:
+            for index, row in enumerate(rows, 1):
                 if row.get('p') != p or not active(row):
                     continue
                 try:
                     rect, _, _ = locate(before, row, extracted)
                     replaced.append(rect)
-                    actual = norm(after.get_text('text', clip=rect + (-1, -2, 1, 2)))
+                    position = pymupdf.Rect(positions[str(index)]) if str(index) in positions else rect
+                    actual = norm(after.get_text('text', clip=position + (-1, -2, 1, 2)))
                     if norm(row['dst']) not in actual:
                         issues.append({'p': p, 'b': row.get('b'), 'message': '未找到完整译文: ' + row['dst'][:60]})
                 except (ValueError, KeyError, TypeError) as exc:
@@ -65,8 +69,6 @@ def main():
                             missing.append(sp['text'])
                 if missing:
                     issues.append({'p': p, 'message': '需目检 %d 处保留文本/公式' % len(missing), 'examples': missing[:5]})
-    report_path = Path(args.output + '.report.json')
-    report = json.loads(report_path.read_text(encoding='utf-8')) if report_path.exists() else {}
     report['verification'] = {'pages': sorted(pages), 'issues': issues, 'plan_checked': bool(rows)}
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     for item in issues[:10]:

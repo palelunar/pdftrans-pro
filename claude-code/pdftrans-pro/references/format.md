@@ -15,7 +15,7 @@
 - SPAN：`{"p":3,"b":2,"s":0,"type":"SPAN","dst":"方法"}`，沿原基线写单行。由 PARA 改为 SPAN 时，可以保留原块 src；脚本会校验它确实属于该块。
 - RECT：`{"p":3,"type":"RECT","rect":[50,100,120,110],"dst":"方法"}`，默认取附近原文字号，可用 `size` 指定。不要盖到邻近数字/公式。
 - `style`：body / heading / headc / title / caption；caption 为居中正文。也可显式设 `align` 为 left/center/right。
-- 行距默认1.1，不强行撑满原矩形。确需调整时设 `lineheight`（1到2）。
+- 行距默认是字号的 1.1 倍，也可显式指定 `lineheight`（1 到 2）。同栏相邻的普通译文段落按原 PDF 的段间距接排，碰到图表、公式等版式锚点时保持原位置。
 - 空 dst 保留原文，无需维护 status。缩字号超过10%记录在报告 warnings 中，未写入的条目记录在 issues 中。
 
 `--plan-file path.jsonl` 为重建/查看/验证选择其他单文件计划。旧任务先合并实际生效的译文；脚本不自动加载 translations/ 或执行 translations.py。
