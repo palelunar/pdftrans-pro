@@ -1,76 +1,77 @@
 # PDFTrans Pro installer (Windows PowerShell)
-#
-# Usage 1 (recommended, one-liner remote install) - copy & run in PowerShell:
-#   irm https://raw.githubusercontent.com/palelunar/pdftrans-pro/main/install.ps1 | iex
-#
-# Usage 2 (local script, per-tool selection):
-#   .\install.ps1                        # install into every detected tool
-#   .\install.ps1 -Tool codex            # Codex only
-#   .\install.ps1 -Tool claude           # Claude Code only
-#   .\install.ps1 -Tool opencode         # opencode only
-#   .\install.ps1 -Tool dsh -HarnessPath C:\path\to\deepseek-harness
+# .\install.ps1                         # install into detected clients
+# .\install.ps1 -Tool codex             # codex, claude, opencode or dsh
+# .\install.ps1 -Tool dsh -HarnessPath C:\path\to\checkout
 param(
     [ValidateSet('all', 'codex', 'claude', 'opencode', 'dsh')]
     [string]$Tool = 'all',
-    [string]$HarnessPath = $env:DSH_HOME
+    [string]$HarnessPath
 )
 
 $ErrorActionPreference = 'Stop'
+$DshHome = $env:DSH_HOME
+if ([string]::IsNullOrWhiteSpace($DshHome)) { $DshHome = Join-Path $HOME '.dsh' }
+if ($DshHome -eq '~') { $DshHome = $HOME }
+elseif ($DshHome -match '^~[\\/]') { $DshHome = Join-Path $HOME $DshHome.Substring(2) }
 
-# ---- Locate sources: local script uses the repo copy; remote (irm|iex) mode downloads a GitHub archive ----
-$ScriptPath = $MyInvocation.MyCommand.Path
-$LocalSrc1 = $null; $LocalSrc2 = $null; $TmpClone = $null
-if ($ScriptPath) {
-    $ScriptDir = Split-Path -Parent $ScriptPath
-    $LocalSrc1 = Join-Path $ScriptDir 'claude-code\pdftrans-pro'
-    $LocalSrc2 = Join-Path $ScriptDir 'deepseek-harness\pdftrans-pro'
-} else {
-    $TmpClone = Join-Path $env:TEMP ('pdftrans-install-' + [guid]::NewGuid().ToString('N'))
-    $RepoZip = Join-Path $TmpClone 'repo.zip'
-    Write-Host '[install] remote mode: downloading skill repo...' -ForegroundColor Cyan
-    New-Item -ItemType Directory -Force -Path $TmpClone | Out-Null
-    Invoke-WebRequest -Uri 'https://github.com/palelunar/pdftrans-pro/archive/refs/heads/main.zip' -OutFile $RepoZip
-    Expand-Archive -LiteralPath $RepoZip -DestinationPath $TmpClone -Force
-    $RepoDir = Join-Path $TmpClone 'pdftrans-pro-main'
-    if (-not (Test-Path $RepoDir)) { throw 'Download failed. Check your network/proxy and retry, or use local script mode.' }
-    $LocalSrc1 = Join-Path $RepoDir 'claude-code\pdftrans-pro'
-    $LocalSrc2 = Join-Path $RepoDir 'deepseek-harness\pdftrans-pro'
+$DshRoot = $DshHome
+$DshSkills = Join-Path $DshHome 'skills'
+if ($HarnessPath) {
+    $DshRoot = $HarnessPath
+    $DshSkills = Join-Path $HarnessPath '.agents\skills'
 }
 
-$installed = $false
-
-function Install-Into([string]$Src, [string]$DstDir, [string]$ToolName) {
-    if (-not (Test-Path $Src)) { Write-Warning "Source dir not found: $Src (skipped)"; return }
-    New-Item -ItemType Directory -Force -Path $DstDir | Out-Null
-    $dst = Join-Path $DstDir 'pdftrans-pro'
-    if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
-    Copy-Item $Src $dst -Recurse -Force
-    Write-Host "[install] $ToolName -> $dst (installed; takes effect after restarting the session)" -ForegroundColor Green
-    $script:installed = $true
+$Targets = [ordered]@{
+    codex    = Join-Path $HOME '.agents\skills'
+    claude   = Join-Path $HOME '.claude\skills'
+    opencode = Join-Path $HOME '.config\opencode\skill'
+    dsh      = $DshSkills
+}
+$Detected = @{
+    codex    = (Test-Path -LiteralPath "$HOME\.codex" -PathType Container) -or (Test-Path -LiteralPath "$HOME\.agents" -PathType Container)
+    claude   = Test-Path -LiteralPath "$HOME\.claude" -PathType Container
+    opencode = Test-Path -LiteralPath "$HOME\.config\opencode" -PathType Container
+    dsh      = Test-Path -LiteralPath $DshRoot -PathType Container
 }
 
+$TmpClone = $null
 try {
-    switch ($Tool) {
-        'codex'    { Install-Into $LocalSrc1 "$HOME\.agents\skills" 'Codex' }
-        'claude'   { Install-Into $LocalSrc1 "$HOME\.claude\skills" 'Claude Code' }
-        'opencode' { Install-Into $LocalSrc1 "$HOME\.config\opencode\skill" 'opencode' }
-        'dsh' {
-            if (-not $HarnessPath) { throw 'Provide -HarnessPath <deepseek-harness checkout path> or set env var DSH_HOME' }
-            Install-Into $LocalSrc2 (Join-Path $HarnessPath '.agents\skills') 'DeepSeek Harness'
-        }
-        default {
-            if ((Test-Path "$HOME\.codex") -or (Test-Path "$HOME\.agents")) { Install-Into $LocalSrc1 "$HOME\.agents\skills" 'Codex' }
-            if (Test-Path "$HOME\.claude") { Install-Into $LocalSrc1 "$HOME\.claude\skills" 'Claude Code' }
-            if (Test-Path "$HOME\.config\opencode") { Install-Into $LocalSrc1 "$HOME\.config\opencode\skill" 'opencode' }
-            if ($HarnessPath -and (Test-Path $HarnessPath)) { Install-Into $LocalSrc2 (Join-Path $HarnessPath '.agents\skills') 'DeepSeek Harness' }
-            if (-not $installed) { Write-Warning 'No supported tool directories detected. Local mode: .\install.ps1 -Tool codex | claude | opencode | dsh -HarnessPath <path>' }
+    if ($MyInvocation.MyCommand.Path) {
+        $RepoDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+    } else {
+        $TmpClone = Join-Path $env:TEMP ('pdftrans-install-' + [guid]::NewGuid().ToString('N'))
+        $RepoZip = Join-Path $TmpClone 'repo.zip'
+        New-Item -ItemType Directory -Path $TmpClone | Out-Null
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/palelunar/pdftrans-pro/archive/refs/heads/main.zip' -OutFile $RepoZip
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($RepoZip, $TmpClone)
+        $RepoDir = Join-Path $TmpClone 'pdftrans-pro-main'
+    }
+    $Source = Join-Path $RepoDir 'pdftrans-pro'
+    $Files = 'SKILL.md', 'LICENSE', 'references\format.md', 'scripts\pdftrans.py', 'scripts\verify.py', 'scripts\pdfguard.py'
+    foreach ($File in $Files) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Source $File) -PathType Leaf)) {
+            throw "Incomplete skill: missing $File in $Source"
         }
     }
+    $Installed = $false
+    foreach ($Client in $Targets.Keys) {
+        if ($Tool -ne $Client -and ($Tool -ne 'all' -or -not $Detected[$Client])) { continue }
+        $Destination = Join-Path $Targets[$Client] 'pdftrans-pro'
+        foreach ($Dir in 'references', 'scripts') {
+            New-Item -ItemType Directory -Path (Join-Path $Destination $Dir) -Force | Out-Null
+        }
+        foreach ($File in $Files) {
+            Copy-Item -LiteralPath (Join-Path $Source $File) -Destination (Join-Path $Destination $File) -Force
+        }
+        Write-Host "[install] $Client -> $Destination"
+        $Installed = $true
+    }
+    if ($Installed) { Write-Host '[install] Done. Restart the client session to load the skill.' }
+    else { Write-Warning 'No clients detected. Use -Tool codex, claude, opencode or dsh.' }
 }
 finally {
-    if ($TmpClone -and (Test-Path $TmpClone)) { Remove-Item $TmpClone -Recurse -Force }
-}
-
-if ($installed) {
-    Write-Host "[install] Done. Restart the tool's session, then say it in natural language (e.g. 'translate this PDF') and pdftrans-pro will be picked up automatically." -ForegroundColor Green
+    if ($TmpClone -and (Test-Path -LiteralPath $TmpClone)) {
+        Remove-Item -LiteralPath $TmpClone -Recurse -Force
+    }
 }

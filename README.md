@@ -19,7 +19,9 @@ PDFTrans Pro lets an agent translate a paper paragraph by paragraph and puts the
 
 ## Install
 
-Install this local revision with `./install.ps1 -Tool codex` on Windows or `./install.sh codex` on macOS/Linux. Both installers also support `claude`, `opencode`, and `dsh`; DSH additionally takes its checkout path (`-HarnessPath` on Windows).
+Install this local revision with `./install.ps1 -Tool codex` on Windows or `./install.sh codex` on macOS/Linux. Both installers also support `claude`, `opencode`, and `dsh`. Omit the tool to install into all detected clients.
+
+Use `./install.ps1 -Tool dsh` or `./install.sh dsh` for DSH. Its default destination is `~/.dsh/skills/pdftrans-pro/`. When set, `DSH_HOME` replaces `~/.dsh`. For an older checkout, pass `-Tool dsh -HarnessPath <checkout>` or `./install.sh dsh <checkout>` to use its `.agents/skills/` directory.
 
 One-line installation of the published version (local edits are included only after publication):
 
@@ -31,7 +33,7 @@ irm https://raw.githubusercontent.com/palelunar/pdftrans-pro/main/install.ps1 | 
 curl -fsSL https://raw.githubusercontent.com/palelunar/pdftrans-pro/main/install.sh | bash
 ```
 
-`claude-code/pdftrans-pro/` supports Codex, Claude Code, and opencode; `deepseek-harness/pdftrans-pro/` has its own entrypoint. Each package contains SKILL.md, two scripts, a short format reference, and LICENSE.
+All clients use the same [pdftrans-pro/](pdftrans-pro/) skill. For manual installation, copy the entire directory including `scripts/` and `references/`.
 
 ## Use
 
@@ -39,18 +41,23 @@ Install Python and PyMuPDF (`pip install pymupdf`), then run from the skill dire
 
 ```bash
 python scripts/pdftrans.py paper.pdf --plan
-# Fill dst in paper.pdf.pdftrans/plan.jsonl; blanks retain the original text
+python scripts/pdftrans.py paper.pdf --batch
+python scripts/pdftrans.py paper.pdf --apply -
+# The agent sends JSON via stdin and repeats these two steps until src is empty
 python scripts/pdftrans.py paper.pdf paper_translated.pdf
-python scripts/verify.py paper.pdf paper_translated.pdf
+python scripts/verify.py paper.pdf paper_translated.pdf --complete
 ```
 
+- Return the batch token, translations and intentional skips, e.g. `{"batch":"<token>","dst":{"31":"Model"},"keep":[32]}`. Omitted IDs remain pending. Read a fresh batch after each edit.
+- Read split sentences together and write to separate regions. Use [parts](pdftrans-pro/references/format.md) to translate around a formula or table value. Links are restored when the translated anchor is unambiguous. Unresolved targets are reported.
+- Direct edits to `paper.pdf.pdftrans/plan.jsonl` still work. Blank entries keep the original and remain pending. Use `status: "skip"` for intentional keeps. A `fallback` retains the original and records a failed replacement.
 - One plan is the sole translation source. No automatic file merging or Python translation execution.
 - Paragraphs remain whole; use SPAN for baseline-aligned table text or RECT for a custom cell. See `references/format.md` inside the skill.
 - No full-page font extraction/redraw. Unfittable entries retain the original text and are reported; the input PDF is never overwritten.
 - Outputs are the plan, translated PDF, and one `.report.json`; no job manifests, progress snapshots, or batches of issue images.
 - Default rendering replaces text locally. If it damages formulas, `--overlay` paints white covers and translated text. The original text layer remains, and colored backgrounds need visual review.
 - Windows defaults to SimSun/SimHei; override with `PDFTRANS_SIMSUN` and `PDFTRANS_SIMHEI`. Scanned documents need OCR first.
-- Checks cover pages, geometry, image objects, translations, and retained text. Review meaning, omissions, and appearance yourself.
+- Checks cover pages, geometry, image objects, links, translations and retained text. Default checks allow partial plans. Add `--complete` to require matching versions and coverage of the requested scope. The agent reviews meaning and appearance using context and local previews.
 
 For old jobs, flatten the effective translations into one JSONL and select it with `--plan-file`. Existing files are not removed. Local evaluation artifacts are excluded from this repository.
 
@@ -58,12 +65,12 @@ For old jobs, flatten the effective translations into one JSONL and select it wi
 
 - `--list --pending --pages 1-3` gives a compact batch view; `--show PAGE BLOCK` supplies details only when needed.
 - `--merge PAGE BLOCKS` combines selected fragments; `--cells PAGE BLOCK` proposes table cells. Explicit edits keep one plan backup.
-- `--preview 1,3-5` renders the supplied source or translated PDF to PNG.
+- `--preview 1,3-5` renders pages. Supply both PDF paths with `--preview --entries 31` for paired crops and use `--batch --entries 31` to revise that entry.
 - CJK wrapping, punctuation attachment, and font subsetting run automatically. Reductions below 90% of the original font size are reported. No extra dependency is needed.
 - Use `style: "caption"` for centered captions or `align` for explicit alignment. Adjacent translated body paragraphs in the same column can close up to their original gap. Figures, tables, and other layout anchors stay in place.
 
 ## Maintain
 
-Edit common scripts in `claude-code/pdftrans-pro/scripts/`, then run `python tools/sync_scripts.py`. Use `--check` to compare packages. Core regressions: `python -B -m unittest discover -s tests -v`.
+Edit the skill in `pdftrans-pro/`. Run `python -B -m unittest discover -s tests -v` from the repository root to check translation workflows and installation paths.
 
 [License](LICENSE)
