@@ -1,0 +1,66 @@
+name: Native release checks
+on:
+  push:
+    branches: ['release/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+          - runner: macos-latest
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build release binary
+        run: |
+          rustup target add "$TARGET"
+          cargo build --manifest-path engine/Cargo.toml --release --locked --target "$TARGET"
+          mkdir -p dist
+          cp "engine/target/$TARGET/release/pdftrans-pro" dist/pdftrans-pro
+      - name: Check native binary
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: |
+          dist/pdftrans-pro --version
+          dist/pdftrans-pro fixture "$RUNNER_TEMP/fixture"
+          dist/pdftrans-pro "$RUNNER_TEMP/fixture/fixture.pdf" --plan
+      - name: Check both macOS architectures
+        if: runner.os == 'macOS'
+        run: |
+          arch=$(echo "$TARGET" | cut -d- -f1)
+          if [ "$arch" = aarch64 ]; then arch=arm64; fi
+          lipo dist/pdftrans-pro -verify_arch "$arch"
+      - name: Check static ELF and run Linux regressions
+        if: runner.os == 'Linux'
+        run: |
+          python3 tools/verify_elf.py dist/pdftrans-pro --musl
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk fonts-dejavu-core
+          python3 -m venv "$RUNNER_TEMP/testenv"
+          . "$RUNNER_TEMP/testenv/bin/activate"
+          python -m pip install PyMuPDF fonttools
+          PDFTRANS_TEST_BIN="$PWD/dist/pdftrans-pro" python tests/test_audit_regressions.py
+          cargo test --manifest-path engine/Cargo.toml --locked --release
+          cargo build --manifest-path engine/Cargo.toml --locked --release
+          python tests/test_audit_regressions.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pdftrans-pro-${{ matrix.target }}
+          path: dist/pdftrans-pro
+          if-no-files-found: error
+          retention-days: 7
