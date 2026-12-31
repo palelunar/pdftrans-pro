@@ -1,34 +1,31 @@
-# 按需使用
+# PDFTrans Pro 2.0
 
-## 取文与回填
+## 从 Python 升级
 
-- 只读取一份 `<原文.pdf>.pdftrans/plan.jsonl`。任一命令可用 `--plan-file 路径` 指定其他计划。已有计划会保留，旧任务先合并实际生效的译文。
-- `--batch` 默认只取待填项。可用 `--pages 3-5,7` 限页，`--limit 6000` 调整字符预算（整条读取，至少一条）。`before/after` 是相邻文本提示，不一定是语义续句。
-- `--list --pending` 看短预览。用 `--batch --entries 12,15-16` 取指定项（含已处理项），`location` 给出页码和原块号。编号从 1 开始，只对当前计划版本有效。页码从 1 开始，块号和 span 从 0 开始。
-- `--apply -` 接收 UTF-8 JSON。带回本批 `batch` 和需要的动作，允许部分提交。例子如下。
+旧 Python Pro 计划可用 [PDFTrans 标准版](https://github.com/palelunar/pdftrans-skill) 继续完成。Rust 使用不同的字形定位信息。需要转入 Rust 时保留原 PDF 和旧计划，用新的文件名导入。后续命令指定同一份新计划。
 
-```json
-{"batch":"原样带回","dst":{"12":"译文"},"keep":[15],"fallback":{"16":"公式与标签重叠"}}
-```
+~~~sh
+./pdftrans-pro paper.pdf --import paper.pdf.pdftrans/plan.jsonl --plan-file rust.jsonl
+./pdftrans-pro paper.pdf --batch --brief --plan-file rust.jsonl
+./pdftrans-pro paper.pdf --apply batch1.json --plan-file rust.jsonl
+./pdftrans-pro paper.pdf out.pdf --plan-file rust.jsonl
+./pdftrans-pro verify paper.pdf out.pdf --complete --plan-file rust.jsonl
+~~~
 
-`keep` 也接受范围串如 `"20-28,31"`。有意保留记作 `status: skip`。回退会保留原文及失败原因，验证时仍报告。空白未标记项待处理。重新提交 `dst` 可解除保留或回退。编号重复、越界或版本不符时整批拒绝。写入、拆分或合并后重新取批次，勿沿用旧编号。显式编辑保留一份 `.bak`。
+只自动迁移能精确对应的条目。若返回部分导入，检查 conflicts，在已创建的新副本上继续补译。不要按两版的数字编号搬运译文。从头开始可改用 --plan --plan-file rust.jsonl。
 
-## 公式与表格
+## 取文和修订
 
-用 `--show 3 2` 看第 3 页第 2 块的 span。若原始 PARA 的 s2–s4 是公式，s0–s1 和 s5–s7 是文字，可仅替换文字。
+默认计划是 paper.pdf.pdftrans/plan.jsonl。编号从 1 开始，凭据随计划变化。用 --batch --entries 1,5-7 读完整条目，--batch --pages 2-4 --brief 限定范围。局部交付时给 verify 指定相同页码。部分提交后重新取批。
 
-```json
-{"batch":"原样带回","parts":{"12":[[0,1,"其中"],[5,7,"为训练样本数。"]]}}
-```
+用 --show PAGE BLOCK 查看片段，用 --cells PAGE BLOCK 拆表格或 --merge PAGE A-B 合并同页条目。parts 的每个三元组表示首尾片段号和译文，首尾均包含。未指定的片段保留。拆分后重新取批。
 
-每项为首尾 span 编号（含两端）和译文，按原文顺序排列。可取单行中的一段或连续若干完整行。未选部分保留原对象。转换为 RECT 后用新编号修订。若不确定，先看原页。
+~~~json
+{"batch":"本批凭据","parts":{"12":[[0,1,"其中"],[5,7,"为训练样本数。"]]}}
+~~~
 
-- `--cells 3 2` 以行和列间距拆出候选单元格，只用于未填原块。核对多行和合并单元格。
-- `--merge 3 2-4` 合并同页原块，要求全部待填或全部已译。跨栏和跨页续句分别写回。不要扩大擦除区域来容纳译文。
-- `--preview 1,3` 渲染所传 PDF 的页面。提供原文和译本两个路径后用 `--preview --entries 12` 查看成对局部图。报告过期时先重建。
+构建问题见 out.pdf.failed.json，成功报告为 out.pdf.report.json。局部预览会核对原件、计划和译本的版本。使用另一个文件名保留历史成果。完整验证仍需要核对语义、图表和公式。
 
-## 直接编辑与检查
+## 字体与隐私
 
-单文件计划可直接编辑。PARA 用 `p,b` 定位。SPAN 加 `s` 沿原基线写入，允许保留所属块的 src。RECT 用 `rect:[x0,y0,x1,y1]`，保留所属 `b` 或 `blocks` 以核对覆盖。可指定 `size`、`style`（body/heading/headc/title/caption）、`align`（left/center/right）和 `lineheight`（默认 1.1，范围 1–2）。同栏普通正文可共享高度。白底的 `--overlay` 保留底层原文，需核对视觉效果。
-
-`<译本>.report.json` 中的 `issues` 是写入失败，`warnings` 是字号、公式和数字等线索。按 `entry` 定位并结合上下文判断。链接只在目标明确时恢复。局部验证单列为 `partial_verification`。默认验证允许部分计划，交付用 `--complete` 检查范围覆盖、版本和回退。缺少文本层的扫描件需先 OCR。
+可用 PDFTRANS_SIMSUN 和 PDFTRANS_SIMHEI 指定本机的正文字体与粗体文件，字体集可用相应的 _INDEX 设置子字体。输入密码可由 PDFTRANS_PASSWORD 提供。译本、计划、报告和预览均为未加密文件。扫描件请先 OCR。
