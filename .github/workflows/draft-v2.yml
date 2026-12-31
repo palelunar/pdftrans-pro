@@ -1,0 +1,54 @@
+name: Assemble v2 draft
+on:
+  push:
+    branches: ['build/v2.0.0']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo build --release --locked --manifest-path engine/Cargo.toml
+      - run: |
+          engine/target/release/pdftrans-pro.exe --version
+          engine/target/release/pdftrans-pro.exe fixture "$env:RUNNER_TEMP/fixture"
+          engine/target/release/pdftrans-pro.exe "$env:RUNNER_TEMP/fixture/fixture.pdf" --plan
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: engine/target/release/pdftrans-pro.exe
+          if-no-files-found: error
+  draft:
+    runs-on: ubuntu-latest
+    needs: windows
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x86_64
+          path: native/windows-x86_64
+      - name: Assemble checksummed archives from verified builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          get_binary() {
+            mkdir -p "native/$1"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$2/zip" > "$1.zip"
+            echo "$3  $1.zip" | sha256sum -c -
+            unzip -p "$1.zip" pdftrans-pro > "native/$1/pdftrans-pro"
+          }
+          get_binary linux-x86_64 18250653236 3873024597a9358b81627857689809231131c697537425fbe47c4e8efaf427d3
+          get_binary macos-arm64 18251516238 ac5aeae8f36d4233968c0a561bf01e4cacb23ea1b42051ae96ed2fcbbecadc9f
+          get_binary macos-x86_64 18250569960 6ac1883a39508f3a0275e598ab4ab1ece5527a91a226c6250e58ad67cc603c91
+          python3 tools/package.py
+          gh release create v2.0.0 --draft --target "$GITHUB_SHA" --title 'PDFTrans Pro 2.0.0' --notes 'Rust engine for PDFTrans Pro' packages/*
