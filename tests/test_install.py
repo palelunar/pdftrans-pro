@@ -28,6 +28,9 @@ def bash_path():
 class InstallerTests(unittest.TestCase):
     def assert_installed(self, directory):
         dst = directory / 'pdftrans-pro'
+        binary = 'pdftrans-pro.exe' if os.name == 'nt' else 'pdftrans-pro'
+        self.assertEqual((ROOT / 'engine/target/release' / binary).read_bytes(),(dst/binary).read_bytes())
+        self.assertEqual(subprocess.check_output([dst/binary,'--version'], text=True).strip(),'pdftrans-pro 2.0.0')
         for path in SOURCE.rglob('*'):
             if path.is_file() and '__pycache__' not in path.parts:
                 self.assertEqual(path.read_bytes(), (dst / path.relative_to(SOURCE)).read_bytes())
@@ -73,6 +76,11 @@ class InstallerTests(unittest.TestCase):
             for parent in CLIENTS.values():
                 self.assert_installed(home / parent)
             self.assertEqual((existing / 'local.txt').read_text(encoding='utf-8'), 'retained')
+            previous = list((home / '.pdftrans/backups').rglob('SKILL.md'))
+            self.assertEqual(len(previous),1)
+            self.assertEqual(previous[0].read_text(encoding='utf8'),'obsolete')
+            install(*dsh)
+            self.assertEqual(list((home / '.pdftrans/backups').rglob('SKILL.md')), previous)
 
     @unittest.skipUnless(shutil.which('pwsh') or shutil.which('powershell'), 'PowerShell unavailable')
     def test_powershell(self):
